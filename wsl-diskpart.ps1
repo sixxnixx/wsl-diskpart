@@ -316,6 +316,34 @@ function Get-DiskPartScriptEncoding {
     }
 }
 
+function Get-DiskPartOutputEncoding {
+    # DiskPart is a legacy console application. Its redirected output uses
+    # the Windows OEM code page, not UTF-16LE. Reading it as Unicode turns
+    # ordinary ASCII text such as "Microsoft DiskPart" into mojibake and
+    # prevents the caller from identifying the actual native error.
+    try {
+        if ('System.Text.CodePagesEncodingProvider' -as [type]) {
+            [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
+        }
+
+        $codePage = [int] (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name OEMCP -ErrorAction Stop).OEMCP
+
+        return [Text.Encoding]::GetEncoding(
+            $codePage,
+            [Text.EncoderFallback]::ReplacementFallback,
+            [Text.DecoderFallback]::ReplacementFallback
+        )
+    }
+    catch {
+        try {
+            return [Console]::OutputEncoding
+        }
+        catch {
+            return [Text.Encoding]::ASCII
+        }
+    }
+}
+
 function Invoke-NativeCommandCapture {
     param(
         [Parameter(Mandatory)]
@@ -1312,7 +1340,7 @@ function Invoke-DiskPartCommand {
         $nativeResult = Invoke-NativeCommandCapture `
             -FilePath 'diskpart.exe' `
             -ArgumentList @('/s', $diskPartScript) `
-            -OutputEncoding ([Text.Encoding]::Unicode)
+            -OutputEncoding (Get-DiskPartOutputEncoding)
         $started = [bool] $nativeResult.Started
         $outputParts = @()
 
@@ -1658,6 +1686,14 @@ function Invoke-DiskPartCompact {
                 if (-not $eventValidation.QuerySucceeded -or $eventValidation.AttachSuccess) {
                     $stopRetrying = $true
                 }
+            }
+
+            # DiskPart requires a shutdown interval between consecutive
+            # scripted invocations. The wait above protects the cleanup
+            # invocation; this second wait protects the following retry.
+            if ($attempt -lt $DiskPartMaxAttempts -and -not $stopRetrying) {
+                Write-Host ((Get-Message 'PreviousDiskPartWait') -f $DiskPartScriptWaitSeconds)
+                Start-Sleep -Seconds $DiskPartScriptWaitSeconds
             }
         }
 
