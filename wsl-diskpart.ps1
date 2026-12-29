@@ -1415,7 +1415,14 @@ namespace WslDiskPart {
             StorageType type = new StorageType();
             type.DeviceId = DeviceVhdx;
             type.VendorId = VendorMicrosoft;
-            return OpenVirtualDisk(ref type, path, Access, 0, IntPtr.Zero, out handle);
+            uint result = OpenVirtualDisk(ref type, path, Access, 0, IntPtr.Zero, out handle);
+
+            // The handle value is undefined on failure, so never close it.
+            if (result != 0 && handle != null) {
+                handle.SetHandleAsInvalid();
+            }
+
+            return result;
         }
 
         public static uint AttachReadOnly(SafeFileHandle handle) {
