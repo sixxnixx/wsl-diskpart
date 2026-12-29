@@ -1510,26 +1510,48 @@ function Invoke-VhdxCompact {
 
     # ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION
     $busyCodes = @(32, 33)
+
+    # Set while a detach is unconfirmed. It must survive retries, so clear it
+    # only after the VHDX was seen detached.
     $warning = $null
 
     for ($attempt = 1; $attempt -le $CompactMaxAttempts; $attempt++) {
-        if ((Get-VhdxAttachState -Path $VhdxPath) -eq $true) {
-            # Something else attached this VHDX. Leave it alone.
+        $attachedBefore = Get-VhdxAttachState -Path $VhdxPath
+
+        if ($attachedBefore -eq $true) {
+            # Do not touch an attachment that this attempt did not make.
+            if ($null -ne $warning) {
+                $warning = Get-Message 'StillAttached'
+            }
+
             return [pscustomobject] @{
                 Succeeded = $false
                 Message   = Get-Message 'AlreadyAttached'
-                Warning   = $null
+                Warning   = $warning
             }
         }
 
-        $nativeResult = Invoke-VirtualDiskCompact -VhdxPath $VhdxPath
+        if ($attachedBefore -eq $false) {
+            $warning = $null
+        }
 
-        $warning = $null
+        try {
+            $nativeResult = Invoke-VirtualDiskCompact -VhdxPath $VhdxPath
+        }
+        catch {
+            Write-Verbose $_.Exception.Message
+            return [pscustomobject] @{
+                Succeeded = $false
+                Message   = Get-Message 'UnexpectedCompactionFailure'
+                Warning   = $warning
+            }
+        }
 
         # Only a handle that got past Attach can have attached the VHDX. Report
         # the state separately: it does not change the compaction result.
         if ($nativeResult.Stage -eq 'Compact') {
             $attachedAfter = Wait-VhdxDetached -VhdxPath $VhdxPath
+            $warning = $null
 
             if ($null -eq $attachedAfter) {
                 $warning = Get-Message 'AttachStateUnknown'
