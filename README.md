@@ -62,10 +62,10 @@ Use one target selector: interactive selection, `-Distro`, or `-All`. Do not com
 | --- | --- |
 | *(none)* | Display targets and select them interactively. |
 | `-List` | Display detected targets and exit without changing anything. |
-| `-Distro <target>` | Process the specified distribution name or target number. Use commas for multiple targets, for example `-Distro 1,3`. |
+| `-Distro <target>` | Process the specified distribution name or target number. Use commas for multiple targets, for example `-Distro 1,3`. An unknown name or number ends the run with exit code 1. |
 | `-All` | Process all registered targets. Unregistered VHDX files are excluded. |
 | `-DryRun` | Display the selected targets without shutting down WSL or changing any files. |
-| `-Yes` | Skip the final confirmation prompt. WSL is still shut down when processing starts. |
+| `-Yes` | Skip the final confirmation prompt. WSL is still shut down when processing starts. The elevated window also closes without waiting for Enter. |
 
 Examples:
 
@@ -107,6 +107,7 @@ If a VHDX is temporarily in use, the utility waits and retries the operation up 
 - VHDX files are modified during compaction. Keep a backup of important environments.
 - A successful compaction does not guarantee a smaller file. The size may remain unchanged when the guest filesystem has not released unused blocks or there is little reclaimable space.
 - If the file size does not decrease, remove unnecessary data inside the distribution and, when supported by the guest filesystem, run `sudo fstrim -av` before trying again.
+- DiskPart cannot compact a sparse VHDX. The utility skips it and counts it as failed. Run `wsl --manage <distro> --set-sparse false` first if you want to compact it.
 - If `wsl.exe --list --verbose` cannot be read, registered information may be unavailable and a VHDX may appear as `Unregistered VHDX` with an unknown state. Run the command as the Windows user that owns the distribution and confirm that it works before using `-All`.
 - If processing fails, review the displayed DiskPart output and the `Microsoft-Windows-VHDMP/Operational` event log, then close remaining WSL clients and retry.
 
@@ -176,10 +177,10 @@ Set-ExecutionPolicy -Scope Process Bypass
 | --- | --- |
 | （なし） | 対象を表示し、対話的に選択する。 |
 | `-List` | 検出した対象を表示して終了する。変更は行わない。 |
-| `-Distro <target>` | 指定したディストロ名または対象番号を処理する。複数の場合は`-Distro 1,3`のようにカンマで区切る。 |
+| `-Distro <target>` | 指定したディストロ名または対象番号を処理する。複数の場合は`-Distro 1,3`のようにカンマで区切る。存在しない名前や番号を指定すると、終了コード1で終了する。 |
 | `-All` | 登録済みの対象をすべて処理する。未登録VHDXは除外する。 |
 | `-DryRun` | WSLを停止したりファイルを変更したりせず、選択した対象だけを表示する。 |
-| `-Yes` | 最終確認を省略する。処理を開始するとWSLは停止する。 |
+| `-Yes` | 最終確認を省略する。処理を開始するとWSLは停止する。管理者ウィンドウもEnterキーを待たずに閉じる。 |
 
 使用例:
 
@@ -221,6 +222,7 @@ VHDXが一時的に使用中の場合は、解放を待って最大3回まで処
 - 圧縮処理中にVHDXファイルが変更されるため、重要な環境のバックアップを保管してください。
 - 圧縮が成功しても、ファイルサイズが小さくなるとは限りません。ゲストファイルシステムが未使用ブロックを解放していない場合や、回収できる領域が少ない場合は、サイズが変わらないことがあります。
 - ファイルサイズが小さくならない場合は、ディストロ内で不要なデータを削除し、ゲストファイルシステムが対応していれば、再実行前に`sudo fstrim -av`を実行してください。
+- スパースファイルのVHDXはDiskPartで圧縮できません。該当する対象はスキップし、失敗として数えます。圧縮する場合は、先に`wsl --manage <distro> --set-sparse false`を実行してください。
 - `wsl.exe --list --verbose`を読み取れない場合は、登録情報を取得できず、VHDXが`Unregistered VHDX`や状態不明として表示されることがあります。ディストロを所有するWindowsユーザーでコマンドが正常に動作することを確認してから、`-All`を使用してください。
 - 処理に失敗した場合は、表示されたDiskPartの出力と`Microsoft-Windows-VHDMP/Operational`イベントログを確認し、残っているWSLクライアントを終了してから再実行してください。
 
