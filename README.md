@@ -6,9 +6,9 @@
 
 ### Overview
 
-WSL VHDX Compactor is a PowerShell utility for compacting WSL 2 virtual hard disk files (`ext4.vhdx`) with Windows DiskPart.
+WSL VHDX Compactor is a PowerShell utility for compacting WSL 2 virtual hard disk files (`ext4.vhdx`) with the Windows Virtual Disk API, the documented interface to the same compaction that DiskPart offers. It does not run DiskPart itself.
 
-The utility detects available WSL 2 VHDX files, lets you choose one or more targets, shuts down WSL, runs DiskPart, and verifies that the operation completed successfully.
+The utility detects available WSL 2 VHDX files, lets you choose one or more targets, shuts down WSL, compacts the files, and reports the result that Windows returns.
 
 > **Warning:** The utility stops all WSL distributions and modifies VHDX files. Back up important environments before running it.
 
@@ -16,7 +16,6 @@ The utility detects available WSL 2 VHDX files, lets you choose one or more targ
 
 - Windows with WSL 2 installed.
 - PowerShell 5.1 or later.
-- Windows DiskPart.
 - Administrator privileges for compaction. The utility requests elevation through UAC when needed.
 
 `-List` and `-DryRun` only inspect and display targets. They do not shut down WSL or modify VHDX files.
@@ -92,13 +91,12 @@ During processing, the utility:
 
 1. Stops all WSL distributions once with `wsl.exe --shutdown`.
 2. Waits for WSL to release the VHDX.
-3. For each selected target, attaches the VHDX as read-only with DiskPart.
-4. Runs `compact vdisk`.
-5. Detaches the VHDX.
-6. Confirms the attach, compact, and detach operations using the VHDMP event log.
-7. Reports the VHDX size before and after processing.
+3. For each selected target, attaches the VHDX as read-only. While the utility holds the attachment, other programs cannot detach it.
+4. Compacts the VHDX.
+5. Closes its own handle, which detaches the VHDX. This also happens when compaction fails or the utility ends unexpectedly.
+6. Reports the VHDX size before and after processing.
 
-If a VHDX is temporarily in use, the utility waits and retries the operation up to three times. Processing multiple targets also includes a wait between targets.
+If a VHDX is temporarily in use, the utility waits and retries the operation up to three times.
 
 ### Notes and troubleshooting
 
@@ -107,11 +105,11 @@ If a VHDX is temporarily in use, the utility waits and retries the operation up 
 - VHDX files are modified during compaction. Keep a backup of important environments.
 - A successful compaction does not guarantee a smaller file. The size may remain unchanged when the guest filesystem has not released unused blocks or there is little reclaimable space.
 - If the file size does not decrease, remove unnecessary data inside the distribution and, when supported by the guest filesystem, run `sudo fstrim -av` before trying again.
-- DiskPart cannot compact a sparse VHDX. The utility skips it and counts it as failed. Run `wsl --manage <distro> --set-sparse false` first if you want to compact it.
+- Windows cannot compact a sparse VHDX. The utility skips it and counts it as failed. Run `wsl --manage <distro> --set-sparse false` first if you want to compact it.
 - If `wsl.exe --list --verbose` cannot be read, the state is shown as unknown. Registered distributions are read from the registry of the current Windows user, so run the utility as the user that owns the distribution. If you approve UAC with a different administrator account, that user's distributions are not detected.
 - A registered WSL 2 distribution is left out of the list, with a warning, when its VHDX cannot be found or read, or when its path contains a junction or symbolic link. `-All` does not process it.
-- If the VHDX is already attached to Windows, the utility leaves it attached and reports a failure. The same applies when another program attaches it during processing: cleanup detaches only an attachment confirmed to be made by this utility. Detach it, for example in Disk Management, and try again.
-- If processing fails, review the displayed DiskPart output and the `Microsoft-Windows-VHDMP-Operational` event log, then close remaining WSL clients and retry.
+- If the VHDX is already attached to Windows, the utility leaves it attached and reports a failure. The utility never detaches an attachment that it did not make. Detach it, for example in Disk Management, and try again.
+- If processing fails, review the displayed error and the `Microsoft-Windows-VHDMP-Operational` event log, then close remaining WSL clients and retry.
 
 ### License
 
@@ -123,9 +121,9 @@ This project is licensed under the Apache License, Version 2.0. You may use, mod
 
 ### 概要
 
-WSL VHDX コンパクターは、WindowsのDiskPartを使用してWSL 2の仮想ハードディスクファイル（`ext4.vhdx`）を圧縮するPowerShellユーティリティです。
+WSL VHDX コンパクターは、Windowsの仮想ディスクAPIを使用してWSL 2の仮想ハードディスクファイル（`ext4.vhdx`）を圧縮するPowerShellユーティリティです。DiskPartと同じ種類の圧縮を行いますが、DiskPart自体は実行しません。
 
-利用可能なWSL 2のVHDXファイルを検出し、処理する対象を1つ以上選択すると、WSLを停止してDiskPartを実行し、処理が正常に完了したことを確認します。
+利用可能なWSL 2のVHDXファイルを検出し、処理する対象を1つ以上選択すると、WSLを停止して圧縮し、Windowsが返した結果を表示します。
 
 > **警告:** このユーティリティは、すべてのWSLディストロを停止し、VHDXファイルを変更します。実行前に重要な環境をバックアップしてください。
 
@@ -133,7 +131,6 @@ WSL VHDX コンパクターは、WindowsのDiskPartを使用してWSL 2の仮想
 
 - WSL 2がインストールされたWindows。
 - PowerShell 5.1以降。
-- WindowsのDiskPart。
 - 圧縮処理に必要な管理者権限。必要な場合はUACを通じて昇格を要求します。
 
 `-List`と`-DryRun`は対象の確認と表示だけを行います。WSLの停止やVHDXファイルの変更は行いません。
@@ -209,13 +206,12 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 1. `wsl.exe --shutdown`を1回実行して、すべてのWSLディストロを停止する。
 2. WSLがVHDXを解放するまで待機する。
-3. 選択した対象ごとに、DiskPartでVHDXを読み取り専用としてアタッチする。
-4. `compact vdisk`を実行する。
-5. VHDXをデタッチする。
-6. VHDMPイベントログを使って、アタッチ、圧縮、デタッチの完了を確認する。
-7. 処理前後のVHDXサイズを表示する。
+3. 選択した対象ごとに、VHDXを読み取り専用としてアタッチする。このツールが接続を保持している間、ほかのプログラムは切り離せない。
+4. VHDXを圧縮する。
+5. 自分のハンドルを閉じて、VHDXをデタッチする。圧縮に失敗した場合や、ツールが途中で終了した場合も同じ。
+6. 処理前後のVHDXサイズを表示する。
 
-VHDXが一時的に使用中の場合は、解放を待って最大3回まで処理を再試行します。複数の対象を処理する場合も、対象ごとに待機時間を入れます。
+VHDXが一時的に使用中の場合は、解放を待って最大3回まで処理を再試行します。
 
 ### 注意事項とトラブルシューティング
 
@@ -224,11 +220,11 @@ VHDXが一時的に使用中の場合は、解放を待って最大3回まで処
 - 圧縮処理中にVHDXファイルが変更されるため、重要な環境のバックアップを保管してください。
 - 圧縮が成功しても、ファイルサイズが小さくなるとは限りません。ゲストファイルシステムが未使用ブロックを解放していない場合や、回収できる領域が少ない場合は、サイズが変わらないことがあります。
 - ファイルサイズが小さくならない場合は、ディストロ内で不要なデータを削除し、ゲストファイルシステムが対応していれば、再実行前に`sudo fstrim -av`を実行してください。
-- スパースファイルのVHDXはDiskPartで圧縮できません。該当する対象はスキップし、失敗として数えます。圧縮する場合は、先に`wsl --manage <distro> --set-sparse false`を実行してください。
+- スパースファイルのVHDXは圧縮できません。該当する対象はスキップし、失敗として数えます。圧縮する場合は、先に`wsl --manage <distro> --set-sparse false`を実行してください。
 - `wsl.exe --list --verbose`を読み取れない場合は、状態が不明と表示されます。登録済みのディストロは現在のWindowsユーザーのレジストリから読み取るため、ディストロを所有するユーザーで実行してください。UACで別の管理者アカウントを使って昇格すると、元のユーザーのディストロは検出されません。
 - 登録済みのWSL 2ディストロでも、VHDXが見つからない場合や読み取れない場合、パスにジャンクションやシンボリックリンクを含む場合は、警告を表示して一覧から除外します。`-All`でも処理しません。
-- VHDXがすでにWindowsに接続されている場合は、接続したままにして失敗として報告します。処理中にほかのプログラムが接続した場合も同じで、後始末で切り離すのは、このツールが接続したと確認できたものだけです。「ディスクの管理」などで切断してから再実行してください。
-- 処理に失敗した場合は、表示されたDiskPartの出力と`Microsoft-Windows-VHDMP-Operational`イベントログを確認し、残っているWSLクライアントを終了してから再実行してください。
+- VHDXがすでにWindowsに接続されている場合は、接続したままにして失敗として報告します。このツールが、自分で接続したもの以外を切り離すことはありません。「ディスクの管理」などで切断してから再実行してください。
+- 処理に失敗した場合は、表示されたエラーと`Microsoft-Windows-VHDMP-Operational`イベントログを確認し、残っているWSLクライアントを終了してから再実行してください。
 
 ### ライセンス
 
