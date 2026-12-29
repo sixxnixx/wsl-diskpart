@@ -1836,13 +1836,16 @@ function Invoke-DiskPartCompact {
 
         # Detach only what this attempt attached. An earlier state check or an
         # attach event for the same path is not proof, because another process
-        # can attach the VHDX between that check and DiskPart.
+        # can attach the VHDX between that check and DiskPart. If the whole
+        # script succeeded, it already detached its own attachment, so anything
+        # attached now belongs to another process.
         $cleanupNeeded = $false
 
         if ($diskPartResult.Started -and -not $eventValidation.DetachSuccess) {
             $attachedAfter = Get-VhdxAttachState -Path $VhdxPath
 
-            if (Test-DiskPartAttachOutput -VhdxPath $VhdxPath -Output $diskPartResult.Output) {
+            if (-not $diskPartResult.Succeeded -and
+                (Test-DiskPartAttachOutput -VhdxPath $VhdxPath -Output $diskPartResult.Output)) {
                 $cleanupNeeded = $attachedAfter -ne $false
             }
             elseif ($attachedAfter -eq $true) {
