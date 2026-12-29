@@ -176,6 +176,8 @@ $script:Messages = @{
         Canceled                      = 'Operation canceled.'
         ExecutionTargets              = 'Execution targets:'
         ExecutionTargetItem           = '  - {0}: {1}'
+        DistributionSkipped           = 'Not listed: "{0}". Its VHDX was not found, could not be read, or is not at a supported local path (for example, the path contains a junction).'
+        AlreadyAttached               = 'The VHDX is already attached to Windows. Detach it, for example in Disk Management, and try again.'
         SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which DiskPart cannot compact.'
         SparseHint                    = '  To compact it, disable sparse mode first: wsl --manage "{0}" --set-sparse false'
         PressEnter                    = 'Press Enter to close this window'
@@ -245,6 +247,8 @@ $script:Messages = @{
         Canceled                      = '処理をキャンセルしました。'
         ExecutionTargets              = '実行対象:'
         ExecutionTargetItem           = '  - {0}: {1}'
+        DistributionSkipped           = '「{0}」は一覧に含めていません。VHDXが見つからないか、読み取れないか、対応していない場所にあります（パスにジャンクションを含む場合など）。'
+        AlreadyAttached               = 'VHDXはすでにWindowsに接続されています。「ディスクの管理」などで切断してから再実行してください。'
         SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXはDiskPartで圧縮できません。'
         SparseHint                    = '  圧縮するには、先にスパースモードを解除してください: wsl --manage "{0}" --set-sparse false'
         PressEnter                    = 'Enterキーを押すとウィンドウを閉じます'
@@ -383,6 +387,23 @@ function Get-DiskPartOutputEncoding {
     }
 }
 
+function Get-SystemExecutablePath {
+    param(
+        [Parameter(Mandatory)]
+        [string] $Name
+    )
+
+    # Windows searches the current directory before System32 for a bare file
+    # name, so always use the full path when running elevated.
+    $directory = [Environment]::SystemDirectory
+
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        $directory = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)) 'Sysnative'
+    }
+
+    return Join-Path $directory $Name
+}
+
 function Invoke-NativeCommandCapture {
     param(
         [Parameter(Mandatory)]
@@ -518,8 +539,23 @@ function Start-ElevatedSelf {
             return 0
         }
 
-        $child = Start-Process -FilePath $hostPath -ArgumentList $argumentString -Verb RunAs -Wait -PassThru
-        return $child.ExitCode
+        # Start-Process hides the Win32 error code, so a canceled UAC prompt
+        # could not be told apart from a real failure.
+        $startInfo = New-Object Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $hostPath
+        $startInfo.Arguments = $argumentString
+        $startInfo.Verb = 'runas'
+        $startInfo.UseShellExecute = $true
+        $startInfo.WorkingDirectory = [Environment]::SystemDirectory
+        $child = [Diagnostics.Process]::Start($startInfo)
+
+        try {
+            $child.WaitForExit()
+            return $child.ExitCode
+        }
+        finally {
+            $child.Dispose()
+        }
     }
     catch [System.ComponentModel.Win32Exception] {
         if ($_.Exception.NativeErrorCode -eq 1223) {
@@ -1040,7 +1076,7 @@ function Convert-WslState {
 function Get-WslStatus {
     try {
         $nativeResult = Invoke-NativeCommandCapture `
-            -FilePath 'wsl.exe' `
+            -FilePath (Get-SystemExecutablePath 'wsl.exe') `
             -ArgumentList @('--list', '--verbose') `
             -OutputEncoding ([Text.Encoding]::Unicode)
 
@@ -1081,9 +1117,12 @@ function Get-WslDistribution {
     $statuses = @(Get-WslStatus)
     $items = @()
     $knownPaths = @{}
+    $script:SkippedDistributions = @()
 
     if (Test-Path -LiteralPath $registryRoot) {
         foreach ($key in @(Get-ChildItem -LiteralPath $registryRoot -ErrorAction SilentlyContinue)) {
+            $wslName = $null
+
             try {
                 $properties = Get-ItemProperty -LiteralPath $key.PSPath
                 $wslName = [string] $properties.DistributionName
@@ -1102,6 +1141,11 @@ function Get-WslDistribution {
                 $vhdxPath = Find-VhdxPath -RegistryId $key.PSChildName -BasePath $basePath -VhdFileName $vhdFileName
 
                 if ($null -eq $vhdxPath) {
+                    # WSL 1 distributions have no VHDX, so there is nothing to report.
+                    if ([string] $properties.Version -ne '1') {
+                        $script:SkippedDistributions += $wslName
+                    }
+
                     continue
                 }
 
@@ -1163,6 +1207,10 @@ function Get-WslDistribution {
             }
             catch {
                 Write-Verbose ('Skipping WSL registry entry: {0}' -f $key.PSChildName)
+
+                if (-not [string]::IsNullOrWhiteSpace($wslName)) {
+                    $script:SkippedDistributions += $wslName
+                }
             }
         }
     }
@@ -1201,6 +1249,12 @@ function Get-WslDistribution {
     }
 
     return @($items | Sort-Object DisplayName)
+}
+
+function Show-SkippedDistribution {
+    foreach ($name in $script:SkippedDistributions) {
+        Write-Warning ((Get-Message 'DistributionSkipped') -f $name)
+    }
 }
 
 function Format-Byte {
@@ -1405,7 +1459,7 @@ function Invoke-DiskPartCommand {
         }
 
         $nativeResult = Invoke-NativeCommandCapture `
-            -FilePath 'diskpart.exe' `
+            -FilePath (Get-SystemExecutablePath 'diskpart.exe') `
             -ArgumentList @('/s', $diskPartScript) `
             -OutputEncoding (Get-DiskPartOutputEncoding)
         $started = [bool] $nativeResult.Started
@@ -1622,6 +1676,28 @@ function Get-VhdmpEventValidation {
     return $result
 }
 
+function Get-VhdxAttachState {
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path
+    )
+
+    # Returns $true or $false, or $null when the state cannot be determined.
+    try {
+        $attached = (Get-DiskImage -ImagePath $Path -ErrorAction Stop).Attached
+
+        if ($null -eq $attached) {
+            return $null
+        }
+
+        return [bool] $attached
+    }
+    catch {
+        Write-Verbose ('Could not read the VHDX attach state: {0}' -f $Path)
+        return $null
+    }
+}
+
 function Invoke-DiskPartDetachBestEffort {
     param(
         [Parameter(Mandatory)]
@@ -1675,6 +1751,17 @@ function Invoke-DiskPartCompact {
     }
 
     for ($attempt = 1; $attempt -le $DiskPartMaxAttempts; $attempt++) {
+        $attachedBefore = Get-VhdxAttachState -Path $VhdxPath
+
+        if ($attachedBefore -eq $true) {
+            # Something else attached this VHDX. Leave it alone.
+            return [pscustomobject] @{
+                Succeeded = $false
+                Message   = Get-Message 'AlreadyAttached'
+                Output    = ''
+            }
+        }
+
         $startedAt = Get-Date
         $diskPartResult = Invoke-DiskPartCommand -Commands $commands -VhdxPath $VhdxPath
         $eventValidation = Get-VhdmpEventValidation -VhdxPath $VhdxPath -StartTime $startedAt
@@ -1728,9 +1815,12 @@ function Invoke-DiskPartCompact {
             $lastResult = $diskPartResult
         }
 
-        $cleanupNeeded = $diskPartResult.Started -and (
-            -not $eventValidation.QuerySucceeded -or -not $eventValidation.DetachSuccess
-        )
+        # Detach only what this attempt attached: either the event log shows
+        # the attach, or the VHDX was known to be detached beforehand.
+        $cleanupNeeded = $diskPartResult.Started -and
+            -not $eventValidation.DetachSuccess -and
+            ($eventValidation.AttachSuccess -or $attachedBefore -eq $false) -and
+            (Get-VhdxAttachState -Path $VhdxPath) -ne $false
         $willRetry = $attempt -lt $DiskPartMaxAttempts -and -not $stopRetrying
 
         if ($willRetry) {
@@ -1798,6 +1888,7 @@ if (
                 [void] (Resolve-Selection -Items $candidates -Selectors $Distro)
             }
             catch {
+                Show-SkippedDistribution
                 Write-Error -Message $_.Exception.Message -ErrorAction Continue
                 exit 1
             }
@@ -1812,6 +1903,8 @@ Write-Host (Get-Message 'Subtitle')
 Write-Host ''
 
 $items = @(Get-WslDistribution)
+
+Show-SkippedDistribution
 
 if ($items.Count -eq 0) {
     Write-Host (Get-Message 'NoTargets')
@@ -1884,7 +1977,7 @@ if (-not $Yes) {
 }
 
 Write-Host (Get-Message 'ShuttingDown')
-$shutdownOutput = (& wsl.exe --shutdown 2>&1 | Out-String).Trim()
+$shutdownOutput = (& (Get-SystemExecutablePath 'wsl.exe') --shutdown 2>&1 | Out-String).Trim()
 
 if ($LASTEXITCODE -ne 0) {
     if (-not [string]::IsNullOrWhiteSpace($shutdownOutput)) {
