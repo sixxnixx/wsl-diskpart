@@ -93,7 +93,7 @@ During processing, the utility:
 2. Waits for WSL to release the VHDX.
 3. For each selected target, attaches the VHDX as read-only. While the utility holds the attachment, other programs cannot detach it.
 4. Compacts the VHDX.
-5. Closes its own handle, which detaches the VHDX. This also happens when compaction fails or the utility ends unexpectedly.
+5. Closes its own handle, which detaches the VHDX. This also happens when compaction fails or the utility ends unexpectedly. If the VHDX cannot be confirmed as detached within 10 seconds, the utility shows a warning. The warning does not change the compaction result or the exit code.
 6. Reports the VHDX size before and after processing.
 
 If a VHDX is temporarily in use, the utility waits and retries the operation up to three times.
@@ -208,7 +208,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 2. WSLがVHDXを解放するまで待機する。
 3. 選択した対象ごとに、VHDXを読み取り専用としてアタッチする。このツールが接続を保持している間、ほかのプログラムは切り離せない。
 4. VHDXを圧縮する。
-5. 自分のハンドルを閉じて、VHDXをデタッチする。圧縮に失敗した場合や、ツールが途中で終了した場合も同じ。
+5. 自分のハンドルを閉じて、VHDXをデタッチする。圧縮に失敗した場合や、ツールが途中で終了した場合も同じ。10秒以内に切り離しを確認できなければ警告を表示するが、圧縮の成否と終了コードは変えない。
 6. 処理前後のVHDXサイズを表示する。
 
 VHDXが一時的に使用中の場合は、解放を待って最大3回まで処理を再試行します。

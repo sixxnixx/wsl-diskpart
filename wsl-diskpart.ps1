@@ -165,6 +165,8 @@ $script:Messages = @{
         ExecutionTargets              = 'Execution targets:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = 'Not listed: "{0}". Its VHDX was not found, could not be read, or is not at a supported local path (for example, the path contains a junction).'
+        StillAttached                 = 'The VHDX is still shown as attached to Windows after this utility closed its handle. Another program may have attached it. Check it in Disk Management if you did not expect this.'
+        AttachStateUnknown            = 'This utility closed its handle, but could not confirm that the VHDX is detached. Check it in Disk Management.'
         AlreadyAttached               = 'The VHDX is already attached to Windows. Detach it, for example in Disk Management, and try again.'
         SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which Windows cannot compact.'
         SparseHint                    = '  To compact it, disable sparse mode first: wsl --manage "{0}" --set-sparse false'
@@ -224,6 +226,8 @@ $script:Messages = @{
         ExecutionTargets              = '実行対象:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = '「{0}」は一覧に含めていません。VHDXが見つからないか、読み取れないか、対応していない場所にあります（パスにジャンクションを含む場合など）。'
+        StillAttached                 = 'このツールはハンドルを閉じましたが、VHDXはWindowsに接続中と表示されています。ほかのプログラムが接続した可能性もあります。心当たりがなければ、「ディスクの管理」で確認してください。'
+        AttachStateUnknown            = 'このツールはハンドルを閉じましたが、VHDXが切り離されたことを確認できませんでした。「ディスクの管理」で確認してください。'
         AlreadyAttached               = 'VHDXはすでにWindowsに接続されています。「ディスクの管理」などで切断してから再実行してください。'
         SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXは圧縮できません。'
         SparseHint                    = '  圧縮するには、先にスパースモードを解除してください: wsl --manage "{0}" --set-sparse false'
@@ -1482,10 +1486,18 @@ function Wait-VhdxDetached {
         [string] $VhdxPath
     )
 
-    # Windows can finish the detach shortly after the handle is closed.
+    # Windows can finish the detach shortly after the handle is closed. Returns
+    # the last state seen: $false when detached, $true when still attached, or
+    # $null when unknown. $true does not show who holds the attachment.
     $deadline = (Get-Date).AddSeconds($DetachWaitSeconds)
 
-    while ((Get-VhdxAttachState -Path $VhdxPath) -eq $true -and (Get-Date) -lt $deadline) {
+    while ($true) {
+        $attached = Get-VhdxAttachState -Path $VhdxPath
+
+        if ($attached -eq $false -or (Get-Date) -ge $deadline) {
+            return $attached
+        }
+
         Start-Sleep -Milliseconds 500
     }
 }
@@ -1498,6 +1510,7 @@ function Invoke-VhdxCompact {
 
     # ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION
     $busyCodes = @(32, 33)
+    $warning = $null
 
     for ($attempt = 1; $attempt -le $CompactMaxAttempts; $attempt++) {
         if ((Get-VhdxAttachState -Path $VhdxPath) -eq $true) {
@@ -1505,19 +1518,32 @@ function Invoke-VhdxCompact {
             return [pscustomobject] @{
                 Succeeded = $false
                 Message   = Get-Message 'AlreadyAttached'
+                Warning   = $null
             }
         }
 
         $nativeResult = Invoke-VirtualDiskCompact -VhdxPath $VhdxPath
 
-        if ($nativeResult.Stage -ne 'Open') {
-            Wait-VhdxDetached -VhdxPath $VhdxPath
+        $warning = $null
+
+        # Only a handle that got past Attach can have attached the VHDX. Report
+        # the state separately: it does not change the compaction result.
+        if ($nativeResult.Stage -eq 'Compact') {
+            $attachedAfter = Wait-VhdxDetached -VhdxPath $VhdxPath
+
+            if ($null -eq $attachedAfter) {
+                $warning = Get-Message 'AttachStateUnknown'
+            }
+            elseif ($attachedAfter) {
+                $warning = Get-Message 'StillAttached'
+            }
         }
 
         if ($nativeResult.Code -eq 0) {
             return [pscustomobject] @{
                 Succeeded = $true
                 Message   = Get-Message 'CompactConfirmed'
+                Warning   = $warning
             }
         }
 
@@ -1536,6 +1562,7 @@ function Invoke-VhdxCompact {
     return [pscustomobject] @{
         Succeeded = $false
         Message   = (Get-Message ('{0}Failed' -f $nativeResult.Stage)) -f $errorText, $nativeResult.Code
+        Warning   = $warning
     }
 }
 
@@ -1694,10 +1721,15 @@ foreach ($item in $selected) {
         $result = [pscustomobject] @{
             Succeeded = $false
             Message   = Get-Message 'UnexpectedCompactionFailure'
+            Warning   = $null
         }
     }
     finally {
         if ($null -ne $vhdxLease) { $vhdxLease.Stream.Dispose() }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($result.Warning)) {
+        Write-Warning $result.Warning
     }
 
     if (-not $result.Succeeded) {
