@@ -177,6 +177,7 @@ $script:Messages = @{
         ExecutionTargets              = 'Execution targets:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = 'Not listed: "{0}". Its VHDX was not found, could not be read, or is not at a supported local path (for example, the path contains a junction).'
+        DetachSkipped                 = 'The VHDX is attached, but this utility could not confirm that it made the attachment, so the VHDX was left attached. If nothing else is using it, detach it in Disk Management.'
         AlreadyAttached               = 'The VHDX is already attached to Windows. Detach it, for example in Disk Management, and try again.'
         SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which DiskPart cannot compact.'
         SparseHint                    = '  To compact it, disable sparse mode first: wsl --manage "{0}" --set-sparse false'
@@ -248,6 +249,7 @@ $script:Messages = @{
         ExecutionTargets              = '実行対象:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = '「{0}」は一覧に含めていません。VHDXが見つからないか、読み取れないか、対応していない場所にあります（パスにジャンクションを含む場合など）。'
+        DetachSkipped                 = 'VHDXは接続されていますが、このツールが接続したものと確認できないため、切り離さずに残しました。ほかで使用していなければ、「ディスクの管理」で切断してください。'
         AlreadyAttached               = 'VHDXはすでにWindowsに接続されています。「ディスクの管理」などで切断してから再実行してください。'
         SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXはDiskPartで圧縮できません。'
         SparseHint                    = '  圧縮するには、先にスパースモードを解除してください: wsl --manage "{0}" --set-sparse false'
@@ -1728,6 +1730,22 @@ function Invoke-DiskPartDetachBestEffort {
     }
 }
 
+function Test-DiskPartAttachOutput {
+    param(
+        [Parameter(Mandatory)]
+        [string] $VhdxPath,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string] $Output
+    )
+
+    # DiskPart stops a script at the first error, so the "detail vdisk" that
+    # follows "attach vdisk" prints the file name only if that attach
+    # succeeded. Match the path, not the label, because labels are localized.
+    return $Output -match ('(?im)[:\uFF1A][ \t]*{0}[ \t]*\r?$' -f [regex]::Escape($VhdxPath))
+}
+
 function Invoke-DiskPartCompact {
     param(
         [Parameter(Mandatory)]
@@ -1739,6 +1757,7 @@ function Invoke-DiskPartCompact {
     $commands = @(
         $selectCommand
         'attach vdisk readonly'
+        'detail vdisk'
         'compact vdisk'
         'detach vdisk'
         'exit'
@@ -1815,12 +1834,26 @@ function Invoke-DiskPartCompact {
             $lastResult = $diskPartResult
         }
 
-        # Detach only what this attempt attached: either the event log shows
-        # the attach, or the VHDX was known to be detached beforehand.
-        $cleanupNeeded = $diskPartResult.Started -and
-            -not $eventValidation.DetachSuccess -and
-            ($eventValidation.AttachSuccess -or $attachedBefore -eq $false) -and
-            (Get-VhdxAttachState -Path $VhdxPath) -ne $false
+        # Detach only what this attempt attached. An earlier state check or an
+        # attach event for the same path is not proof, because another process
+        # can attach the VHDX between that check and DiskPart. If the whole
+        # script succeeded, it already detached its own attachment, so anything
+        # attached now belongs to another process.
+        $cleanupNeeded = $false
+
+        if ($diskPartResult.Started -and -not $eventValidation.DetachSuccess) {
+            $attachedAfter = Get-VhdxAttachState -Path $VhdxPath
+
+            if (-not $diskPartResult.Succeeded -and
+                (Test-DiskPartAttachOutput -VhdxPath $VhdxPath -Output $diskPartResult.Output)) {
+                $cleanupNeeded = $attachedAfter -ne $false
+            }
+            elseif ($attachedAfter -eq $true) {
+                $lastResult.Message = '{0} {1}' -f $lastResult.Message, (Get-Message 'DetachSkipped')
+                $stopRetrying = $true
+            }
+        }
+
         $willRetry = $attempt -lt $DiskPartMaxAttempts -and -not $stopRetrying
 
         if ($willRetry) {
@@ -1836,13 +1869,7 @@ function Invoke-DiskPartCompact {
 
             if (-not $cleanupResult.Succeeded) {
                 $lastResult.Message = '{0} {1}' -f $lastResult.Message, ((Get-Message 'DetachCleanupFailed') -f $cleanupResult.Message)
-
-                # If attach was not confirmed and the event query succeeded,
-                # the cleanup failure can itself be caused by the same
-                # transient sharing violation. Keep the retry path alive.
-                if (-not $eventValidation.QuerySucceeded -or $eventValidation.AttachSuccess) {
-                    $stopRetrying = $true
-                }
+                $stopRetrying = $true
             }
 
             # DiskPart requires a shutdown interval between consecutive
