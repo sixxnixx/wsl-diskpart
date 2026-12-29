@@ -13,10 +13,23 @@ param(
     [Alias('y')]
     [switch] $Yes,
 
-    [switch] $DryRun
+    [switch] $DryRun,
+
+    # Internal: set by Start-ElevatedSelf so the elevated window stays readable.
+    [Parameter(DontShow)]
+    [switch] $ElevatedChild
 )
 
 $ErrorActionPreference = 'Stop'
+
+trap {
+    if ($ElevatedChild) {
+        Write-Error -ErrorRecord $_ -ErrorAction Continue
+        Exit-Script -ExitCode 1
+    }
+
+    break
+}
 
 $DiskPartScriptWaitSeconds = 15
 $DiskPartMaxAttempts = 3
@@ -163,6 +176,9 @@ $script:Messages = @{
         Canceled                      = 'Operation canceled.'
         ExecutionTargets              = 'Execution targets:'
         ExecutionTargetItem           = '  - {0}: {1}'
+        SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which DiskPart cannot compact.'
+        SparseHint                    = '  To compact it, disable sparse mode first: wsl --manage "{0}" --set-sparse false'
+        PressEnter                    = 'Press Enter to close this window'
         DryRun                        = 'Dry run: no changes were made.'
         AdminRequired                 = 'DiskPart requires administrator privileges. Start PowerShell as administrator and try again.'
         StopWarning                   = 'Running this operation will stop all WSL distributions first.'
@@ -229,6 +245,9 @@ $script:Messages = @{
         Canceled                      = '処理をキャンセルしました。'
         ExecutionTargets              = '実行対象:'
         ExecutionTargetItem           = '  - {0}: {1}'
+        SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXはDiskPartで圧縮できません。'
+        SparseHint                    = '  圧縮するには、先にスパースモードを解除してください: wsl --manage "{0}" --set-sparse false'
+        PressEnter                    = 'Enterキーを押すとウィンドウを閉じます'
         DryRun                        = 'dry-runのため、変更は行いません。'
         AdminRequired                 = 'DiskPartを実行するには管理者権限が必要です。管理者としてPowerShellを起動して再実行してください。'
         StopWarning                   = '実行すると、最初に全てのWSLディストロを停止します。'
@@ -269,6 +288,26 @@ function Get-Message {
     }
 
     return [string] $message
+}
+
+function Exit-Script {
+    param(
+        [Parameter(Mandatory)]
+        [int] $ExitCode
+    )
+
+    # The elevated window closes as soon as this process exits. Keep it open
+    # until the user has read the result, but never block a -Yes run.
+    if ($ElevatedChild -and -not $Yes) {
+        try {
+            [void] (Read-Host (Get-Message 'PressEnter'))
+        }
+        catch {
+            Write-Verbose 'Could not wait for input before closing the window.'
+        }
+    }
+
+    exit $ExitCode
 }
 
 function Test-Administrator {
@@ -445,6 +484,7 @@ function Start-ElevatedSelf {
         'Bypass'
         '-File'
         $PSCommandPath
+        '-ElevatedChild'
     )
 
     if ($All) {
@@ -585,6 +625,22 @@ function Test-SafeVhdxPath {
     }
 
     return Test-NoReparsePointPath -Path $Path
+}
+
+function Test-SparseFile {
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path
+    )
+
+    try {
+        $attributes = [IO.File]::GetAttributes($Path)
+        return ($attributes -band [IO.FileAttributes]::SparseFile) -ne 0
+    }
+    catch {
+        Write-Verbose ('Could not read the file attributes: {0}' -f $Path)
+        return $false
+    }
 }
 
 function Get-FileIdentity {
@@ -1237,6 +1293,14 @@ function Resolve-Selection {
             ForEach-Object { $_.Trim() }
     )
 
+    # Selectors supplied on the command line must never fall back to a prompt,
+    # because that would block unattended runs.
+    $fromArguments = @($Selectors | Where-Object { $null -ne $_ }).Count -gt 0
+
+    if ($fromArguments -and $expanded.Count -eq 0) {
+        throw ((Get-Message 'DistributionNotFound') -f ($Selectors -join ','))
+    }
+
     while ($true) {
         if ($expanded.Count -eq 0) {
             $inputValue = Read-Host (Get-Message 'SelectTargets')
@@ -1257,15 +1321,14 @@ function Resolve-Selection {
         }
 
         $selected = @()
-        $valid = $true
+        $problem = $null
 
         foreach ($selector in $expanded) {
             $number = 0
 
             if ([int]::TryParse($selector, [ref] $number)) {
                 if ($number -lt 1 -or $number -gt $Items.Count) {
-                    Write-Host ((Get-Message 'NumberOutOfRange') -f $number)
-                    $valid = $false
+                    $problem = (Get-Message 'NumberOutOfRange') -f $number
                     break
                 }
 
@@ -1281,18 +1344,22 @@ function Resolve-Selection {
             )
 
             if ($nameMatches.Count -eq 0) {
-                Write-Host ((Get-Message 'DistributionNotFound') -f $selector)
-                $valid = $false
+                $problem = (Get-Message 'DistributionNotFound') -f $selector
                 break
             }
 
             $selected += $nameMatches
         }
 
-        if ($valid) {
+        if ($null -eq $problem) {
             return @($selected | Sort-Object VhdxPath -Unique)
         }
 
+        if ($fromArguments) {
+            throw $problem
+        }
+
+        Write-Host $problem
         $expanded = @()
     }
 }
@@ -1721,6 +1788,22 @@ if (
     -not $DryRun -and
     -not (Test-Administrator)
 ) {
+    # Reject bad -Distro values here, where the caller can read the error,
+    # instead of in the elevated window.
+    if ($distroCount -gt 0) {
+        $candidates = @(Get-WslDistribution)
+
+        if ($candidates.Count -gt 0) {
+            try {
+                [void] (Resolve-Selection -Items $candidates -Selectors $Distro)
+            }
+            catch {
+                Write-Error -Message $_.Exception.Message -ErrorAction Continue
+                exit 1
+            }
+        }
+    }
+
     exit (Start-ElevatedSelf)
 }
 
@@ -1732,7 +1815,7 @@ $items = @(Get-WslDistribution)
 
 if ($items.Count -eq 0) {
     Write-Host (Get-Message 'NoTargets')
-    exit 1
+    Exit-Script -ExitCode 1
 }
 
 Show-Distribution $items
@@ -1741,7 +1824,13 @@ if ($List) {
     exit 0
 }
 
-$selected = @(Resolve-Selection -Items $items -Selectors @($Distro) -SelectAll:$All)
+try {
+    $selected = @(Resolve-Selection -Items $items -Selectors $Distro -SelectAll:$All)
+}
+catch {
+    Write-Error -Message $_.Exception.Message -ErrorAction Continue
+    Exit-Script -ExitCode 1
+}
 
 if ($selected.Count -eq 0) {
     Write-Host (Get-Message 'Canceled')
@@ -1753,6 +1842,17 @@ $selected | ForEach-Object {
     Write-Host ((Get-Message 'ExecutionTargetItem') -f $_.DisplayName, $_.VhdxPath)
 }
 
+$targetCount = $selected.Count
+$sparse = @($selected | Where-Object { Test-SparseFile -Path $_.VhdxPath })
+
+foreach ($item in $sparse) {
+    Write-Warning ((Get-Message 'SparseSkipped') -f $item.DisplayName)
+
+    if (-not $item.Unknown) {
+        Write-Host ((Get-Message 'SparseHint') -f $item.WslName)
+    }
+}
+
 if ($DryRun) {
     Write-Host (Get-Message 'DryRun')
     exit 0
@@ -1760,7 +1860,15 @@ if ($DryRun) {
 
 if (-not (Test-Administrator)) {
     Write-Error -Message (Get-Message 'AdminRequired') -ErrorAction Continue
-    exit 1
+    Exit-Script -ExitCode 1
+}
+
+$selected = @($selected | Where-Object { $sparse -notcontains $_ })
+
+if ($selected.Count -eq 0) {
+    # Nothing can be compacted, so leave WSL running.
+    Write-Error -Message ((Get-Message 'SummaryFailed') -f $targetCount, $sparse.Count) -ErrorAction Continue
+    Exit-Script -ExitCode 1
 }
 
 Write-Host ''
@@ -1784,13 +1892,13 @@ if ($LASTEXITCODE -ne 0) {
     }
     Write-Error -Message ((Get-Message 'ShutdownFailed') -f $LASTEXITCODE) -ErrorAction Continue
 
-    exit 1
+    Exit-Script -ExitCode 1
 }
 
 Write-Host ((Get-Message 'ShutdownCompleted') -f $DiskPartScriptWaitSeconds)
 Start-Sleep -Seconds $DiskPartScriptWaitSeconds
 
-$failed = 0
+$failed = $sparse.Count
 $processedCount = 0
 
 foreach ($item in $selected) {
@@ -1862,9 +1970,9 @@ foreach ($item in $selected) {
 }
 
 if ($failed -gt 0) {
-    Write-Error -Message ((Get-Message 'SummaryFailed') -f $selected.Count, $failed) -ErrorAction Continue
-    exit 1
+    Write-Error -Message ((Get-Message 'SummaryFailed') -f $targetCount, $failed) -ErrorAction Continue
+    Exit-Script -ExitCode 1
 }
 
 Write-Host (Get-Message 'AllSucceeded')
-exit 0
+Exit-Script -ExitCode 0
