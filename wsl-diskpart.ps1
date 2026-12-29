@@ -31,10 +31,9 @@ trap {
     break
 }
 
-$DiskPartScriptWaitSeconds = 15
-$DiskPartMaxAttempts = 3
-$VhdmpEventWaitSeconds = 30
-$VhdmpEventPollMilliseconds = 500
+$VhdxReleaseWaitSeconds = 15
+$CompactMaxAttempts = 3
+$DetachWaitSeconds = 10
 
 function Get-UiLanguage {
     $cultureName = $null
@@ -153,43 +152,30 @@ $script:Messages = @{
         NumberOutOfRange              = 'Number {0} is out of range.'
         DistributionNotFound          = 'Distribution "{0}" was not found.'
         AllSkipsUnregistered           = '  -All skips unregistered VHDX files. Select one explicitly by number or name to process it.'
-        DiskPartReturnedError         = 'DiskPart returned an error.'
-        ExitCode                      = 'Exit code {0}'
-        DiskPartInvokeFailed          = 'Failed to invoke DiskPart.'
         Retry                         = '  Waiting for the VHDX to be released; retrying ({0}/{1}).'
-        CompactConfirmed              = 'Confirmed that DiskPart compacted and detached the VHDX successfully.'
-        AttachSuccessEvent            = 'Attach success event'
-        CompactSuccessEvent           = 'Compact success event'
-        DetachSuccessEvent            = 'Detach success event'
-        ListSeparator                 = ', '
-        CompletionUnconfirmed         = 'Could not confirm DiskPart completion: {0}'
-        DiskPartExecutionFailed       = 'DiskPart execution failed: {0}; missing completion events: {1}'
-        NativeOutput                  = 'DiskPart output: {0}'
-        EventLogUnavailable           = 'DiskPart exited with code 0, but the VHDMP event log was unavailable, so completion could not be verified.'
-        DetachUnconfirmed             = 'DiskPart detach completion could not be confirmed.'
-        DetachCleanupFailed           = 'Best-effort VHDX detach failed: {0}'
-        DiskPartCouldNotExecute       = 'DiskPart could not be executed.'
+        CompactConfirmed              = 'Windows reported that the VHDX was compacted successfully.'
+        OpenFailed                    = 'Could not open the VHDX: {0} (Win32 error {1})'
+        AttachFailed                  = 'Could not attach the VHDX: {0} (Win32 error {1})'
+        CompactFailed                 = 'Could not compact the VHDX: {0} (Win32 error {1})'
         InvalidParameters             = 'Do not combine -All, -List, and -Distro.'
         Title                         = 'WSL VHDX Compactor'
-        Subtitle                      = 'Compacts WSL 2 ext4.vhdx files with DiskPart.'
+        Subtitle                      = 'Compacts WSL 2 ext4.vhdx files.'
         NoTargets                     = 'No WSL distributions with ext4.vhdx were found.'
         Canceled                      = 'Operation canceled.'
         ExecutionTargets              = 'Execution targets:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = 'Not listed: "{0}". Its VHDX was not found, could not be read, or is not at a supported local path (for example, the path contains a junction).'
-        DetachSkipped                 = 'The VHDX is attached, but this utility could not confirm that it made the attachment, so the VHDX was left attached. If nothing else is using it, detach it in Disk Management.'
         AlreadyAttached               = 'The VHDX is already attached to Windows. Detach it, for example in Disk Management, and try again.'
-        SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which DiskPart cannot compact.'
+        SparseSkipped                 = 'Skipping "{0}": the VHDX is a sparse file, which Windows cannot compact.'
         SparseHint                    = '  To compact it, disable sparse mode first: wsl --manage "{0}" --set-sparse false'
         PressEnter                    = 'Press Enter to close this window'
         DryRun                        = 'Dry run: no changes were made.'
-        AdminRequired                 = 'DiskPart requires administrator privileges. Start PowerShell as administrator and try again.'
+        AdminRequired                 = 'Compaction requires administrator privileges. Start PowerShell as administrator and try again.'
         StopWarning                   = 'Running this operation will stop all WSL distributions first.'
         RunPrompt                     = 'Run it? [y/N]'
         ShuttingDown                  = 'Shutting down WSL...'
         ShutdownFailed                = 'wsl --shutdown failed (exit code {0}).'
         ShutdownCompleted             = 'WSL shutdown completed. Waiting {0} seconds for VHDX release...'
-        PreviousDiskPartWait          = 'Waiting {0} seconds for the previous DiskPart operation to finish...'
         Compressing                   = 'Compressing...'
         BeforeReadFailed              = 'Could not read the VHDX before processing.'
         UnexpectedCompactionFailure   = 'The compaction operation failed unexpectedly.'
@@ -225,43 +211,30 @@ $script:Messages = @{
         NumberOutOfRange              = '番号 {0} は範囲外です。'
         DistributionNotFound          = 'ディストロ名「{0}」が見つかりません。'
         AllSkipsUnregistered           = '  -Allでは未登録VHDXを処理しません。処理する場合は番号または名前で明示的に選択してください。'
-        DiskPartReturnedError         = 'DiskPartがエラーを返しました。'
-        ExitCode                      = '終了コード {0}'
-        DiskPartInvokeFailed          = 'DiskPartを実行できませんでした。'
         Retry                         = '  VHDXの解放を待って再試行します（{0}/{1}）。'
-        CompactConfirmed              = 'DiskPartの圧縮成功と切り離し成功を確認しました。'
-        AttachSuccessEvent            = 'Attach成功イベント'
-        CompactSuccessEvent           = 'Compact成功イベント'
-        DetachSuccessEvent            = 'Detach成功イベント'
-        ListSeparator                 = '、'
-        CompletionUnconfirmed         = 'DiskPartの完了を確認できませんでした: {0}'
-        DiskPartExecutionFailed       = 'DiskPartの実行に失敗しました: {0}; 完了イベント不足: {1}'
-        NativeOutput                  = 'DiskPart出力: {0}'
-        EventLogUnavailable           = 'DiskPartは終了コード0を返しましたが、VHDMPイベントログを利用できないため完了を確認できませんでした。'
-        DetachUnconfirmed             = 'DiskPartによる切り離し完了を確認できませんでした。'
-        DetachCleanupFailed           = 'VHDXの切り離し再試行に失敗しました: {0}'
-        DiskPartCouldNotExecute       = 'DiskPartを実行できませんでした。'
+        CompactConfirmed              = 'Windowsが圧縮の成功を報告しました。'
+        OpenFailed                    = 'VHDXを開けませんでした: {0}（Win32エラー {1}）'
+        AttachFailed                  = 'VHDXを接続できませんでした: {0}（Win32エラー {1}）'
+        CompactFailed                 = 'VHDXを圧縮できませんでした: {0}（Win32エラー {1}）'
         InvalidParameters             = '-All、-List、-Distroは同時に指定できません。'
         Title                         = 'WSL VHDX コンパクター'
-        Subtitle                      = 'WSL 2のext4.vhdxをDiskPartで圧縮します。'
+        Subtitle                      = 'WSL 2のext4.vhdxを圧縮します。'
         NoTargets                     = 'ext4.vhdxを持つWSLディストロが見つかりませんでした。'
         Canceled                      = '処理をキャンセルしました。'
         ExecutionTargets              = '実行対象:'
         ExecutionTargetItem           = '  - {0}: {1}'
         DistributionSkipped           = '「{0}」は一覧に含めていません。VHDXが見つからないか、読み取れないか、対応していない場所にあります（パスにジャンクションを含む場合など）。'
-        DetachSkipped                 = 'VHDXは接続されていますが、このツールが接続したものと確認できないため、切り離さずに残しました。ほかで使用していなければ、「ディスクの管理」で切断してください。'
         AlreadyAttached               = 'VHDXはすでにWindowsに接続されています。「ディスクの管理」などで切断してから再実行してください。'
-        SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXはDiskPartで圧縮できません。'
+        SparseSkipped                 = '「{0}」をスキップします。スパースファイルのVHDXは圧縮できません。'
         SparseHint                    = '  圧縮するには、先にスパースモードを解除してください: wsl --manage "{0}" --set-sparse false'
         PressEnter                    = 'Enterキーを押すとウィンドウを閉じます'
         DryRun                        = 'dry-runのため、変更は行いません。'
-        AdminRequired                 = 'DiskPartを実行するには管理者権限が必要です。管理者としてPowerShellを起動して再実行してください。'
+        AdminRequired                 = '圧縮するには管理者権限が必要です。管理者としてPowerShellを起動して再実行してください。'
         StopWarning                   = '実行すると、最初に全てのWSLディストロを停止します。'
         RunPrompt                     = '実行しますか？ [y/N]'
         ShuttingDown                  = 'WSLをシャットダウンしています...'
         ShutdownFailed                = 'wsl --shutdownに失敗しました（終了コード {0}）。'
         ShutdownCompleted             = 'WSLのシャットダウンが完了しました。VHDXの解放を{0}秒待機しています...'
-        PreviousDiskPartWait          = '前のDiskPart処理の終了を待機しています（{0}秒）...'
         Compressing                   = '圧縮しています...'
         BeforeReadFailed              = '開始前にVHDXを読み取れませんでした。'
         UnexpectedCompactionFailure   = '圧縮処理で予期しないエラーが発生しました。'
@@ -338,55 +311,6 @@ function ConvertTo-ProcessArgument {
     }
 
     return '"' + $Value.Replace('"', '\"') + '"'
-}
-
-function Get-DiskPartScriptEncoding {
-    # DiskPart's /s reader expects a legacy text script. UTF-16LE inserts NUL
-    # bytes between ASCII command characters and can make the script a no-op.
-    try {
-        $codePage = [int] (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name ACP -ErrorAction Stop).ACP
-
-        return [Text.Encoding]::GetEncoding(
-            $codePage,
-            [Text.EncoderFallback]::ExceptionFallback,
-            [Text.DecoderFallback]::ExceptionFallback
-        )
-    }
-    catch {
-        return [Text.Encoding]::GetEncoding(
-            20127,
-            [Text.EncoderFallback]::ExceptionFallback,
-            [Text.DecoderFallback]::ExceptionFallback
-        )
-    }
-}
-
-function Get-DiskPartOutputEncoding {
-    # DiskPart is a legacy console application. Its redirected output uses
-    # the Windows OEM code page, not UTF-16LE. Reading it as Unicode turns
-    # ordinary ASCII text such as "Microsoft DiskPart" into mojibake and
-    # prevents the caller from identifying the actual native error.
-    try {
-        if ('System.Text.CodePagesEncodingProvider' -as [type]) {
-            [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
-        }
-
-        $codePage = [int] (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name OEMCP -ErrorAction Stop).OEMCP
-
-        return [Text.Encoding]::GetEncoding(
-            $codePage,
-            [Text.EncoderFallback]::ReplacementFallback,
-            [Text.DecoderFallback]::ReplacementFallback
-        )
-    }
-    catch {
-        try {
-            return [Console]::OutputEncoding
-        }
-        catch {
-            return [Text.Encoding]::ASCII
-        }
-    }
 }
 
 function Get-SystemExecutablePath {
@@ -775,8 +699,8 @@ function Open-VhdxLease {
     $stream = $null
 
     try {
-        # Deny delete/rename while DiskPart resolves the same path. ReadWrite
-        # sharing still allows DiskPart to open the VHDX for compaction.
+        # Deny delete/rename while Windows resolves the same path. ReadWrite
+        # sharing still allows the virtual disk API to open the VHDX for compaction.
         $stream = [IO.File]::Open(
             $Path,
             [IO.FileMode]::Open,
@@ -1420,264 +1344,6 @@ function Resolve-Selection {
     }
 }
 
-function Invoke-DiskPartCommand {
-    param(
-        [Parameter(Mandatory)]
-        [string[]] $Commands,
-
-        [AllowNull()]
-        [string] $VhdxPath
-    )
-
-    $diskPartScript = Join-Path ([IO.Path]::GetTempPath()) ('wsl-diskpart-{0}.txt' -f ([Guid]::NewGuid().ToString('N')))
-    $diskPartScriptStream = $null
-    $started = $false
-
-    try {
-        if (-not (Test-NoReparsePointPath -Path ([IO.Path]::GetTempPath()))) {
-            throw 'The temporary directory is a reparse point or could not be validated.'
-        }
-
-        $content = ($Commands -join [Environment]::NewLine) + [Environment]::NewLine
-        $encoding = Get-DiskPartScriptEncoding
-        $diskPartScriptStream = [IO.File]::Open(
-            $diskPartScript,
-            [IO.FileMode]::CreateNew,
-            [IO.FileAccess]::ReadWrite,
-            [IO.FileShare]::Read
-        )
-        $bytes = $encoding.GetBytes($content)
-        $diskPartScriptStream.Write($bytes, 0, $bytes.Length)
-        $diskPartScriptStream.Flush($true)
-        $diskPartScriptStream.Dispose()
-        # Hold only read access so DiskPart can use its normal read sharing.
-        # Verify the exact bytes under this lock after reopening.
-        $diskPartScriptStream = [IO.File]::Open($diskPartScript, 'Open', 'Read', 'Read')
-        $verifiedBytes = New-Object byte[] $bytes.Length
-        $readCount = $diskPartScriptStream.Read($verifiedBytes, 0, $verifiedBytes.Length)
-        if ($readCount -ne $bytes.Length -or $diskPartScriptStream.Length -ne $bytes.Length -or
-            [Convert]::ToBase64String($verifiedBytes) -cne [Convert]::ToBase64String($bytes)) {
-            throw 'The temporary DiskPart script changed before execution.'
-        }
-
-        $nativeResult = Invoke-NativeCommandCapture `
-            -FilePath (Get-SystemExecutablePath 'diskpart.exe') `
-            -ArgumentList @('/s', $diskPartScript) `
-            -OutputEncoding (Get-DiskPartOutputEncoding)
-        $started = [bool] $nativeResult.Started
-        $outputParts = @()
-
-        if (-not [string]::IsNullOrWhiteSpace($nativeResult.StandardOutput)) {
-            $outputParts += [string] $nativeResult.StandardOutput
-        }
-
-        if (-not [string]::IsNullOrWhiteSpace($nativeResult.StandardError)) {
-            $outputParts += [string] $nativeResult.StandardError
-        }
-
-        $output = ($outputParts -join [Environment]::NewLine).Trim()
-        $errorText = $output
-
-        if (-not [string]::IsNullOrWhiteSpace($VhdxPath)) {
-            $errorText = $errorText.Replace($VhdxPath, '')
-        }
-
-        $hasError = $errorText -match '(?i)error|failed|failure|cannot|could not|not found|access is denied|エラー|失敗|見つかりません|アクセスが拒否'
-
-        if ($hasError) {
-            $message = Get-Message 'DiskPartReturnedError'
-        }
-        else {
-            $message = (Get-Message 'ExitCode') -f $nativeResult.ExitCode
-        }
-
-        return [pscustomobject] @{
-            Succeeded = ($nativeResult.ExitCode -eq 0 -and -not $hasError)
-            Message   = $message
-            Output    = $output
-            Started   = $started
-        }
-    }
-    catch {
-        Write-Verbose $_.Exception.Message
-        return [pscustomobject] @{
-            Succeeded = $false
-            Message   = Get-Message 'DiskPartInvokeFailed'
-            Output    = ''
-            Started   = $started
-        }
-    }
-    finally {
-        if ($null -ne $diskPartScriptStream) {
-            $diskPartScriptStream.Dispose()
-        }
-
-        try {
-            if ([IO.File]::Exists($diskPartScript)) {
-                [IO.File]::Delete($diskPartScript)
-            }
-        }
-        catch {
-            Write-Verbose ('Could not remove the temporary DiskPart script: {0}' -f $diskPartScript)
-        }
-    }
-}
-
-function Get-VhdmpEventPropertyValue {
-    param(
-        [Parameter(Mandatory)]
-        [object] $EventRecord,
-
-        [Parameter(Mandatory)]
-        [int] $Index
-    )
-
-    if ($null -eq $EventRecord.Properties -or $EventRecord.Properties.Count -le $Index) {
-        return $null
-    }
-
-    return [string] $EventRecord.Properties[$Index].Value
-}
-
-function Get-VhdmpEventPath {
-    param(
-        [Parameter(Mandatory)]
-        [object] $EventRecord
-    )
-
-    $pathIndex = if ($EventRecord.Id -eq 51) { 1 } else { 0 }
-    return Get-VhdmpEventPropertyValue -EventRecord $EventRecord -Index $pathIndex
-}
-
-function Get-VhdmpEventOperation {
-    param(
-        [Parameter(Mandatory)]
-        [object] $EventRecord
-    )
-
-    if ($EventRecord.Id -ne 51) {
-        return $null
-    }
-
-    return Get-VhdmpEventPropertyValue -EventRecord $EventRecord -Index 0
-}
-
-function Test-VhdmpEventSuccess {
-    param(
-        [Parameter(Mandatory)]
-        [object] $EventRecord
-    )
-
-    return (Get-VhdmpEventPropertyValue -EventRecord $EventRecord -Index 2) -eq '0'
-}
-
-function Get-VhdmpEventValidation {
-    param(
-        [Parameter(Mandatory)]
-        [string] $VhdxPath,
-
-        [Parameter(Mandatory)]
-        [datetime] $StartTime,
-
-        [switch] $DetachOnly
-    )
-
-    $logName = 'Microsoft-Windows-VHDMP-Operational'
-    $eventIds = if ($DetachOnly) { @(2) } else { @(1, 2, 51) }
-    $result = [pscustomobject] @{
-        QuerySucceeded = $false
-        AttachSuccess  = $false
-        CompactSuccess = $false
-        DetachSuccess  = $false
-    }
-
-    try {
-        Get-WinEvent -ListLog $logName -ErrorAction Stop | Out-Null
-    }
-    catch {
-        return $result
-    }
-
-    $deadline = (Get-Date).AddSeconds([Math]::Max(0, $VhdmpEventWaitSeconds))
-
-    do {
-        $result.QuerySucceeded = $false
-        $result.AttachSuccess = $false
-        $result.CompactSuccess = $false
-        $result.DetachSuccess = $false
-
-        try {
-            $events = @(
-                Get-WinEvent -FilterHashtable @{
-                    LogName   = $logName
-                    Id        = $eventIds
-                    StartTime = $StartTime
-                    EndTime   = (Get-Date)
-                } -ErrorAction Stop |
-                    Where-Object {
-                        $eventPath = Get-VhdmpEventPath -EventRecord $_
-                        [string]::Equals($eventPath, $VhdxPath, [StringComparison]::OrdinalIgnoreCase) -and
-                            (Test-VhdmpEventSuccess -EventRecord $_)
-                    } |
-                    Sort-Object RecordId
-            )
-
-            $result.QuerySucceeded = $true
-        }
-        catch {
-            if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound,*') {
-                $result.QuerySucceeded = $true
-                $events = @()
-            }
-            else {
-                return $result
-            }
-        }
-
-        if ($DetachOnly) {
-            $result.DetachSuccess = @($events | Where-Object { $_.Id -eq 2 }).Count -gt 0
-
-            if ($result.DetachSuccess) {
-                return $result
-            }
-        }
-        else {
-            $attachEvent = $events | Where-Object { $_.Id -eq 1 } | Select-Object -First 1
-
-            if ($null -ne $attachEvent) {
-                $result.AttachSuccess = $true
-                $compactEvent = $events |
-                    Where-Object {
-                        $_.Id -eq 51 -and
-                        $_.RecordId -gt $attachEvent.RecordId -and
-                        (Get-VhdmpEventOperation -EventRecord $_) -ieq 'Compact'
-                    } |
-                    Select-Object -First 1
-
-                if ($null -ne $compactEvent) {
-                    $result.CompactSuccess = $true
-                    $detachEvent = $events |
-                        Where-Object { $_.Id -eq 2 -and $_.RecordId -gt $compactEvent.RecordId } |
-                        Select-Object -First 1
-
-                    if ($null -ne $detachEvent) {
-                        $result.DetachSuccess = $true
-                        return $result
-                    }
-                }
-            }
-        }
-
-        if ((Get-Date) -ge $deadline) {
-            break
-        }
-
-        Start-Sleep -Milliseconds $VhdmpEventPollMilliseconds
-    } while ($true)
-
-    return $result
-}
-
 function Get-VhdxAttachState {
     param(
         [Parameter(Mandatory)]
@@ -1700,193 +1366,177 @@ function Get-VhdxAttachState {
     }
 }
 
-function Invoke-DiskPartDetachBestEffort {
+function Initialize-VirtualDiskApi {
+    if ('WslDiskPart.VirtualDisk' -as [type]) {
+        return
+    }
+
+    [void] (Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace WslDiskPart {
+    public static class VirtualDisk {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct StorageType {
+            public uint DeviceId;
+            public Guid VendorId;
+        }
+
+        private const uint DeviceVhdx = 3;
+        private static readonly Guid VendorMicrosoft = new Guid("EC984AEC-A0F9-47E9-901F-71415A66345B");
+
+        // ATTACH_RO | GET_INFO | METAOPS
+        private const uint Access = 0x00010000 | 0x00080000 | 0x00200000;
+
+        // READ_ONLY | NO_DRIVE_LETTER. PERMANENT_LIFETIME is left out on
+        // purpose, so the attachment ends when the handle is closed.
+        private const uint AttachFlags = 0x1 | 0x2;
+
+        [DllImport("virtdisk.dll", CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint OpenVirtualDisk(
+            ref StorageType storageType, string path, uint access, uint flags,
+            IntPtr parameters, out SafeFileHandle handle);
+
+        [DllImport("virtdisk.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint AttachVirtualDisk(
+            SafeFileHandle handle, IntPtr securityDescriptor, uint flags,
+            uint providerFlags, IntPtr parameters, IntPtr overlapped);
+
+        [DllImport("virtdisk.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint CompactVirtualDisk(
+            SafeFileHandle handle, uint flags, IntPtr parameters, IntPtr overlapped);
+
+        public static uint Open(string path, out SafeFileHandle handle) {
+            StorageType type = new StorageType();
+            type.DeviceId = DeviceVhdx;
+            type.VendorId = VendorMicrosoft;
+            uint result = OpenVirtualDisk(ref type, path, Access, 0, IntPtr.Zero, out handle);
+
+            // The handle value is undefined on failure, so never close it.
+            if (result != 0 && handle != null) {
+                handle.SetHandleAsInvalid();
+            }
+
+            return result;
+        }
+
+        public static uint AttachReadOnly(SafeFileHandle handle) {
+            return AttachVirtualDisk(handle, IntPtr.Zero, AttachFlags, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        public static uint Compact(SafeFileHandle handle) {
+            return CompactVirtualDisk(handle, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+}
+'@)
+}
+
+function Invoke-VirtualDiskCompact {
     param(
         [Parameter(Mandatory)]
         [string] $VhdxPath
     )
 
-    $selectCommand = 'select vdisk file="{0}"' -f $VhdxPath
-    $startedAt = Get-Date
-    $diskPartResult = Invoke-DiskPartCommand -Commands @(
-        $selectCommand
-        'detach vdisk noerr'
-        'exit'
-    ) -VhdxPath $VhdxPath
-    $eventValidation = Get-VhdmpEventValidation -VhdxPath $VhdxPath -StartTime $startedAt -DetachOnly
+    Initialize-VirtualDiskApi
 
-    if ($diskPartResult.Succeeded -and $eventValidation.QuerySucceeded -and $eventValidation.DetachSuccess) {
-        return $diskPartResult
+    # The attachment belongs to this handle. While it is open, no other process
+    # can detach the VHDX or attach it again, and closing it (also when this
+    # process ends) detaches only this attachment. Never detach by path.
+    $handle = $null
+
+    try {
+        $stage = 'Open'
+        $code = [WslDiskPart.VirtualDisk]::Open($VhdxPath, [ref] $handle)
+
+        if ($code -eq 0) {
+            $stage = 'Attach'
+            $code = [WslDiskPart.VirtualDisk]::AttachReadOnly($handle)
+        }
+
+        if ($code -eq 0) {
+            $stage = 'Compact'
+            $code = [WslDiskPart.VirtualDisk]::Compact($handle)
+        }
+
+        return [pscustomobject] @{
+            Stage = $stage
+            Code  = [long] $code
+        }
     }
-
-    if (-not $diskPartResult.Succeeded) {
-        return $diskPartResult
-    }
-
-    return [pscustomobject] @{
-        Succeeded = $false
-        Message   = Get-Message 'DetachUnconfirmed'
-        Output    = $diskPartResult.Output
+    finally {
+        if ($null -ne $handle) {
+            $handle.Dispose()
+        }
     }
 }
 
-function Test-DiskPartAttachOutput {
-    param(
-        [Parameter(Mandatory)]
-        [string] $VhdxPath,
-
-        [AllowNull()]
-        [AllowEmptyString()]
-        [string] $Output
-    )
-
-    # DiskPart stops a script at the first error, so the "detail vdisk" that
-    # follows "attach vdisk" prints the file name only if that attach
-    # succeeded. Match the path, not the label, because labels are localized.
-    return $Output -match ('(?im)[:\uFF1A][ \t]*{0}[ \t]*\r?$' -f [regex]::Escape($VhdxPath))
-}
-
-function Invoke-DiskPartCompact {
+function Wait-VhdxDetached {
     param(
         [Parameter(Mandatory)]
         [string] $VhdxPath
     )
 
-    $selectCommand = 'select vdisk file="{0}"' -f $VhdxPath
+    # Windows can finish the detach shortly after the handle is closed.
+    $deadline = (Get-Date).AddSeconds($DetachWaitSeconds)
 
-    $commands = @(
-        $selectCommand
-        'attach vdisk readonly'
-        'detail vdisk'
-        'compact vdisk'
-        'detach vdisk'
-        'exit'
+    while ((Get-VhdxAttachState -Path $VhdxPath) -eq $true -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Invoke-VhdxCompact {
+    param(
+        [Parameter(Mandatory)]
+        [string] $VhdxPath
     )
 
-    $lastResult = [pscustomobject] @{
-        Succeeded = $false
-        Message   = Get-Message 'DiskPartCouldNotExecute'
-        Output    = ''
-    }
+    # ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION
+    $busyCodes = @(32, 33)
 
-    for ($attempt = 1; $attempt -le $DiskPartMaxAttempts; $attempt++) {
-        $attachedBefore = Get-VhdxAttachState -Path $VhdxPath
-
-        if ($attachedBefore -eq $true) {
+    for ($attempt = 1; $attempt -le $CompactMaxAttempts; $attempt++) {
+        if ((Get-VhdxAttachState -Path $VhdxPath) -eq $true) {
             # Something else attached this VHDX. Leave it alone.
             return [pscustomobject] @{
                 Succeeded = $false
                 Message   = Get-Message 'AlreadyAttached'
-                Output    = ''
             }
         }
 
-        $startedAt = Get-Date
-        $diskPartResult = Invoke-DiskPartCommand -Commands $commands -VhdxPath $VhdxPath
-        $eventValidation = Get-VhdmpEventValidation -VhdxPath $VhdxPath -StartTime $startedAt
-        $stopRetrying = -not $diskPartResult.Started
+        $nativeResult = Invoke-VirtualDiskCompact -VhdxPath $VhdxPath
 
-        if ($eventValidation.QuerySucceeded) {
-            if ($diskPartResult.Started -and $diskPartResult.Succeeded -and $eventValidation.AttachSuccess -and $eventValidation.CompactSuccess -and $eventValidation.DetachSuccess) {
-                return [pscustomobject] @{
-                    Succeeded = $true
-                    Message   = Get-Message 'CompactConfirmed'
-                    Output    = $diskPartResult.Output
-                }
-            }
-
-            $missing = @()
-
-            if (-not $eventValidation.AttachSuccess) {
-                $missing += Get-Message 'AttachSuccessEvent'
-            }
-
-            if (-not $eventValidation.CompactSuccess) {
-                $missing += Get-Message 'CompactSuccessEvent'
-            }
-
-            if (-not $eventValidation.DetachSuccess) {
-                $missing += Get-Message 'DetachSuccessEvent'
-            }
-
-            if ($diskPartResult.Succeeded) {
-                $message = (Get-Message 'CompletionUnconfirmed') -f ($missing -join (Get-Message 'ListSeparator'))
-            }
-            else {
-                $message = (Get-Message 'DiskPartExecutionFailed') -f $diskPartResult.Message, ($missing -join (Get-Message 'ListSeparator'))
-            }
-
-            $lastResult = [pscustomobject] @{
-                Succeeded = $false
-                Message   = $message
-                Output    = $diskPartResult.Output
-            }
-        }
-        elseif ($diskPartResult.Succeeded) {
-            $lastResult = [pscustomobject] @{
-                Succeeded = $false
-                Message   = Get-Message 'EventLogUnavailable'
-                Output    = $diskPartResult.Output
-            }
-            $stopRetrying = $true
-        }
-        else {
-            $lastResult = $diskPartResult
+        if ($nativeResult.Stage -ne 'Open') {
+            Wait-VhdxDetached -VhdxPath $VhdxPath
         }
 
-        # Detach only what this attempt attached. An earlier state check or an
-        # attach event for the same path is not proof, because another process
-        # can attach the VHDX between that check and DiskPart. If the whole
-        # script succeeded, it already detached its own attachment, so anything
-        # attached now belongs to another process.
-        $cleanupNeeded = $false
-
-        if ($diskPartResult.Started -and -not $eventValidation.DetachSuccess) {
-            $attachedAfter = Get-VhdxAttachState -Path $VhdxPath
-
-            if (-not $diskPartResult.Succeeded -and
-                (Test-DiskPartAttachOutput -VhdxPath $VhdxPath -Output $diskPartResult.Output)) {
-                $cleanupNeeded = $attachedAfter -ne $false
-            }
-            elseif ($attachedAfter -eq $true) {
-                $lastResult.Message = '{0} {1}' -f $lastResult.Message, (Get-Message 'DetachSkipped')
-                $stopRetrying = $true
+        if ($nativeResult.Code -eq 0) {
+            return [pscustomobject] @{
+                Succeeded = $true
+                Message   = Get-Message 'CompactConfirmed'
             }
         }
 
-        $willRetry = $attempt -lt $DiskPartMaxAttempts -and -not $stopRetrying
-
-        if ($willRetry) {
-            Write-Host ((Get-Message 'Retry') -f ($attempt + 1), $DiskPartMaxAttempts)
-        }
-
-        if ($cleanupNeeded -or $willRetry) {
-            Start-Sleep -Seconds $DiskPartScriptWaitSeconds
-        }
-
-        if ($cleanupNeeded) {
-            $cleanupResult = Invoke-DiskPartDetachBestEffort -VhdxPath $VhdxPath
-
-            if (-not $cleanupResult.Succeeded) {
-                $lastResult.Message = '{0} {1}' -f $lastResult.Message, ((Get-Message 'DetachCleanupFailed') -f $cleanupResult.Message)
-                $stopRetrying = $true
-            }
-
-            # DiskPart requires a shutdown interval between consecutive
-            # scripted invocations. The wait above protects the cleanup
-            # invocation; this second wait protects the following retry.
-            if ($attempt -lt $DiskPartMaxAttempts -and -not $stopRetrying) {
-                Write-Host ((Get-Message 'PreviousDiskPartWait') -f $DiskPartScriptWaitSeconds)
-                Start-Sleep -Seconds $DiskPartScriptWaitSeconds
-            }
-        }
-
-        if ($stopRetrying) {
+        if ($busyCodes -notcontains $nativeResult.Code -or $attempt -eq $CompactMaxAttempts) {
             break
         }
+
+        Write-Host ((Get-Message 'Retry') -f ($attempt + 1), $CompactMaxAttempts)
+        Start-Sleep -Seconds $VhdxReleaseWaitSeconds
     }
 
-    return $lastResult
+    # Some virtual disk codes are HRESULT-style values above Int32.MaxValue.
+    $errorCode = [BitConverter]::ToInt32([BitConverter]::GetBytes([long] $nativeResult.Code), 0)
+    $errorText = (New-Object ComponentModel.Win32Exception($errorCode)).Message
+
+    return [pscustomobject] @{
+        Succeeded = $false
+        Message   = (Get-Message ('{0}Failed' -f $nativeResult.Stage)) -f $errorText, $nativeResult.Code
+    }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -2015,19 +1665,12 @@ if ($LASTEXITCODE -ne 0) {
     Exit-Script -ExitCode 1
 }
 
-Write-Host ((Get-Message 'ShutdownCompleted') -f $DiskPartScriptWaitSeconds)
-Start-Sleep -Seconds $DiskPartScriptWaitSeconds
+Write-Host ((Get-Message 'ShutdownCompleted') -f $VhdxReleaseWaitSeconds)
+Start-Sleep -Seconds $VhdxReleaseWaitSeconds
 
 $failed = $sparse.Count
-$processedCount = 0
 
 foreach ($item in $selected) {
-    if ($processedCount -gt 0) {
-        Write-Host ((Get-Message 'PreviousDiskPartWait') -f $DiskPartScriptWaitSeconds)
-        Start-Sleep -Seconds $DiskPartScriptWaitSeconds
-    }
-
-    $processedCount++
     Write-Host ('[{0}] {1}' -f $item.DisplayName, (Get-Message 'Compressing'))
 
     $vhdxLease = $null
@@ -2045,13 +1688,12 @@ foreach ($item in $selected) {
     }
 
     try {
-        $result = Invoke-DiskPartCompact -VhdxPath $item.VhdxPath
+        $result = Invoke-VhdxCompact -VhdxPath $item.VhdxPath
     }
     catch {
         $result = [pscustomobject] @{
             Succeeded = $false
             Message   = Get-Message 'UnexpectedCompactionFailure'
-            Output    = ''
         }
     }
     finally {
@@ -2062,10 +1704,6 @@ foreach ($item in $selected) {
         $failed++
         Write-Error -Message ((Get-Message 'Failed') -f $result.Message) -ErrorAction Continue
         Write-Error -Message (Get-Message 'NativeDetails') -ErrorAction Continue
-
-        if (-not [string]::IsNullOrWhiteSpace($result.Output)) {
-            Write-Error -Message ((Get-Message 'NativeOutput') -f $result.Output) -ErrorAction Continue
-        }
 
         continue
     }
