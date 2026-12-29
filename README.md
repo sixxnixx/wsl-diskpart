@@ -108,8 +108,10 @@ If a VHDX is temporarily in use, the utility waits and retries the operation up 
 - A successful compaction does not guarantee a smaller file. The size may remain unchanged when the guest filesystem has not released unused blocks or there is little reclaimable space.
 - If the file size does not decrease, remove unnecessary data inside the distribution and, when supported by the guest filesystem, run `sudo fstrim -av` before trying again.
 - DiskPart cannot compact a sparse VHDX. The utility skips it and counts it as failed. Run `wsl --manage <distro> --set-sparse false` first if you want to compact it.
-- If `wsl.exe --list --verbose` cannot be read, registered information may be unavailable and a VHDX may appear as `Unregistered VHDX` with an unknown state. Run the command as the Windows user that owns the distribution and confirm that it works before using `-All`.
-- If processing fails, review the displayed DiskPart output and the `Microsoft-Windows-VHDMP/Operational` event log, then close remaining WSL clients and retry.
+- If `wsl.exe --list --verbose` cannot be read, the state is shown as unknown. Registered distributions are read from the registry of the current Windows user, so run the utility as the user that owns the distribution. If you approve UAC with a different administrator account, that user's distributions are not detected.
+- A registered WSL 2 distribution is left out of the list, with a warning, when its VHDX cannot be found or read, or when its path contains a junction or symbolic link. `-All` does not process it.
+- If the VHDX is already attached to Windows, the utility leaves it attached and reports a failure. Detach it, for example in Disk Management, and try again.
+- If processing fails, review the displayed DiskPart output and the `Microsoft-Windows-VHDMP-Operational` event log, then close remaining WSL clients and retry.
 
 ### License
 
@@ -223,8 +225,10 @@ VHDXが一時的に使用中の場合は、解放を待って最大3回まで処
 - 圧縮が成功しても、ファイルサイズが小さくなるとは限りません。ゲストファイルシステムが未使用ブロックを解放していない場合や、回収できる領域が少ない場合は、サイズが変わらないことがあります。
 - ファイルサイズが小さくならない場合は、ディストロ内で不要なデータを削除し、ゲストファイルシステムが対応していれば、再実行前に`sudo fstrim -av`を実行してください。
 - スパースファイルのVHDXはDiskPartで圧縮できません。該当する対象はスキップし、失敗として数えます。圧縮する場合は、先に`wsl --manage <distro> --set-sparse false`を実行してください。
-- `wsl.exe --list --verbose`を読み取れない場合は、登録情報を取得できず、VHDXが`Unregistered VHDX`や状態不明として表示されることがあります。ディストロを所有するWindowsユーザーでコマンドが正常に動作することを確認してから、`-All`を使用してください。
-- 処理に失敗した場合は、表示されたDiskPartの出力と`Microsoft-Windows-VHDMP/Operational`イベントログを確認し、残っているWSLクライアントを終了してから再実行してください。
+- `wsl.exe --list --verbose`を読み取れない場合は、状態が不明と表示されます。登録済みのディストロは現在のWindowsユーザーのレジストリから読み取るため、ディストロを所有するユーザーで実行してください。UACで別の管理者アカウントを使って昇格すると、元のユーザーのディストロは検出されません。
+- 登録済みのWSL 2ディストロでも、VHDXが見つからない場合や読み取れない場合、パスにジャンクションやシンボリックリンクを含む場合は、警告を表示して一覧から除外します。`-All`でも処理しません。
+- VHDXがすでにWindowsに接続されている場合は、接続したままにして失敗として報告します。「ディスクの管理」などで切断してから再実行してください。
+- 処理に失敗した場合は、表示されたDiskPartの出力と`Microsoft-Windows-VHDMP-Operational`イベントログを確認し、残っているWSLクライアントを終了してから再実行してください。
 
 ### ライセンス
 
